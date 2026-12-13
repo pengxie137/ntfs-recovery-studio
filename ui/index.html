@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NTFS 数据恢复工作台 · Forensic Studio v3.0</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M16 20h32v24H16z' fill='none' stroke='%2338bdf8' stroke-width='4'/%3E%3Ccircle cx='24' cy='32' r='3' fill='%2322c55e'/%3E%3Cpath d='M32 32h10' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <!-- Top App Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <line x1="6" y1="12" x2="6.01" y2="12"/>
+          <line x1="10" y1="12" x2="18" y2="12"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">NTFS 数据恢复工作台 <span class="ver-badge">Studio v3.0</span></div>
+        <div class="brand-sub">只读原始卷取证 · USA 跨扇区还原 · $I30 残余挖掘 · $Bitmap 冲突守卫</div>
+      </div>
+    </div>
+
+    <div class="scan-controls">
+      <div class="ctrl-group">
+        <label>源卷 (只读)</label>
+        <select id="volumeSelect" title="选择要只读扫描的 NTFS 卷"></select>
+        <button id="refreshVolBtn" class="btn btn-ghost btn-sm" title="刷新磁盘列表">⟳</button>
+      </div>
+
+      <div class="ctrl-group">
+        <label title="早于此时刻创建的文件标记为 A 级（确认格式化前）；留空则全部存活文件归为 A 级">格式化/基准时刻</label>
+        <input type="datetime-local" id="formatTimeInput" step="1" />
+        <button id="regradeBtn" class="btn btn-ghost btn-sm" title="无需重扫磁盘，30ms 即时重算全盘 A/B/C/D 分级" disabled>重算分级</button>
+      </div>
+
+      <button id="scanBtn" class="btn btn-primary">
+        <span>⚡ 扫描 $MFT</span>
+      </button>
+      <button id="cancelBtn" class="btn btn-danger hidden">⏹ 停止</button>
+    </div>
+  </header>
+
+  <!-- Live Progress Banner -->
+  <div id="progressBarWrap" class="progress-banner hidden">
+    <div class="progress-info">
+      <span id="progressPhaseBadge" class="badge badge-info">SCAN</span>
+      <span id="progressText">准备就绪...</span>
+      <span id="progressPct" class="mono">0%</span>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+    </div>
+  </div>
+
+  <!-- Summary KPI Cards -->
+  <section class="kpi-strip">
+    <div class="kpi-card clickable" data-quick="GRADE_A" title="点击只看 A 级（确认格式化/基准时刻之前）文件">
+      <div class="kpi-label"><span class="dot dot-green"></span>A 级 · 格式化前真数据</div>
+      <div id="kpiGradeA" class="kpi-val mono">—</div>
+      <div id="kpiGradeASub" class="kpi-sub">ctime &lt; 基准时刻</div>
+    </div>
+    <div class="kpi-card clickable" data-quick="DELETED" title="点击只看已删除 (inUse=false) 且可恢复候选记录">
+      <div class="kpi-label"><span class="dot dot-amber"></span>D 级 · 已删除记录</div>
+      <div id="kpiDeleted" class="kpi-val mono">—</div>
+      <div id="kpiDeletedSub" class="kpi-sub">$Bitmap 簇冲突保护</div>
+    </div>
+    <div class="kpi-card clickable" data-quick="RECYCLE" title="点击查看 $Recycle.Bin ($I/$R) 自动配对还原出原文件名与原目录的文件">
+      <div class="kpi-label"><span class="dot dot-sky"></span>♻️ 回收站原名还原</div>
+      <div id="kpiRecycle" class="kpi-val mono">—</div>
+      <div class="kpi-sub">$I 元数据原路径配对</div>
+    </div>
+    <div class="kpi-card clickable" data-quick="RESIDENT" title="点击只看内联在 MFT 记录内的常驻小文件（完全免疫数据区 SSD TRIM）">
+      <div class="kpi-label"><span class="dot dot-purple"></span>⚡ 常驻内联小文件</div>
+      <div id="kpiResident" class="kpi-val mono">—</div>
+      <div class="kpi-sub">免疫数据簇 TRIM 擦除</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">🛡 卷健康与 USA Fixup</div>
+      <div id="kpiHealth" class="kpi-val mono">待扫描</div>
+      <div id="kpiHealthSub" class="kpi-sub">全程零写入源盘保护中</div>
+    </div>
+  </section>
+
+  <!-- Main 3-Pane Workbench -->
+  <main class="workspace">
+    <!-- Left Navigation & Directory Tree -->
+    <aside class="pane pane-left">
+      <div class="mode-tabs">
+        <button class="mode-tab active" data-mode="explorer">📁 目录树</button>
+        <button class="mode-tab" data-mode="usn">🕒 删除日志</button>
+        <button class="mode-tab" data-mode="carve">🔍 签名雕刻</button>
+      </div>
+
+      <div id="leftExplorerPanel" class="left-body">
+        <div class="section-caption">智能视图</div>
+        <div class="smart-views" id="smartViews">
+          <div class="tree-item active" data-vfolder="ALL">
+            <span>🌟 全部索引文件</span>
+            <span id="svAllCount" class="pill">0</span>
+          </div>
+          <div class="tree-item" data-vfolder="RECYCLE">
+            <span>♻️ 回收站原路径还原</span>
+            <span id="svRecycleCount" class="pill pill-sky">0</span>
+          </div>
+          <div class="tree-item" data-vfolder="DELETED">
+            <span>🗑️ 已删除文件 (inUse=0)</span>
+            <span id="svDeletedCount" class="pill pill-amber">0</span>
+          </div>
+          <div class="tree-item" data-vfolder="RESIDENT">
+            <span>⚡ 常驻小文件 (配置/密钥)</span>
+            <span id="svResidentCount" class="pill">0</span>
+          </div>
+          <div class="tree-item" data-vfolder="ORPHAN">
+            <span>🧩 父槽位复用孤儿项</span>
+            <span id="svOrphanCount" class="pill">0</span>
+          </div>
+        </div>
+
+        <div class="section-caption row-between">
+          <span>NTFS 目录层级 (#rec 5)</span>
+          <button id="auditDirIndexBtn" class="btn-link" title="对当前选中目录执行 $I30 B-Tree + INDX 尾部残余空间深度核验">$I30 残余核验</button>
+        </div>
+        <div id="dirTreeContainer" class="dir-tree">
+          <div class="empty-hint">选择源卷并点击「⚡ 扫描 $MFT」加载目录树</div>
+        </div>
+      </div>
+
+      <div id="leftUsnPanel" class="left-body hidden">
+        <div class="panel-pad">
+          <h3>$UsnJrnl:$J 删除与重命名时间线</h3>
+          <p class="muted">直接跳过前导稀疏区，解析 NTFS 变更日志末尾物理簇中的 <code>FILE_DELETE</code> 与 <code>RENAME</code> 记录，并对照当前 MFT 槽位存活态。</p>
+          <label class="field-label">扫描日志尾部体积 (MB)</label>
+          <input type="number" id="usnTailMb" value="16" min="2" max="128" class="input-full" />
+          <button id="runUsnBtn" class="btn btn-primary btn-full mt-8">🕒 读取最近删除时间线</button>
+        </div>
+      </div>
+
+      <div id="leftCarvePanel" class="left-body hidden">
+        <div class="panel-pad">
+          <h3>$Bitmap 空闲簇裸签名雕刻</h3>
+          <p class="muted">当文件的 MFT 记录已被新系统彻底覆盖时，按 <code>$Bitmap</code> 仅扫描未分配空闲簇，直接按头部签名与结构闭合（IEND / EOI / %%EOF / EOCD / SQLite 页表）雕刻连续文件。</p>
+          <div class="supported-tags">
+            <span class="pill">PNG+CRC32</span>
+            <span class="pill">JPEG</span>
+            <span class="pill">PDF</span>
+            <span class="pill">DOCX/XLSX/ZIP</span>
+            <span class="pill">SQLite3</span>
+          </div>
+          <label class="field-label mt-8">起始簇号 (Start LCN)</label>
+          <input type="number" id="carveStartLcn" value="0" min="0" step="1024" class="input-full mono" />
+          <label class="field-label mt-8">扫描空闲空间上限 (MB)</label>
+          <input type="number" id="carveMaxMb" value="512" min="32" max="16384" class="input-full mono" />
+          <label class="field-label mt-8">最大雕刻文件数</label>
+          <input type="number" id="carveMaxFiles" value="200" min="10" max="5000" class="input-full mono" />
+          <button id="runCarveBtn" class="btn btn-primary btn-full mt-12">🔍 开始空闲簇雕刻</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center File Explorer / USN Table / Carve Results -->
+    <section class="pane pane-center">
+      <!-- Explorer View -->
+      <div id="centerExplorerView" class="center-view">
+        <div class="filter-bar">
+          <div class="search-box">
+            <input type="text" id="searchInput" placeholder="搜索路径或文件名（如 .ipynb, Login Data, Desktop, config.json）..." />
+          </div>
+
+          <select id="categorySelect" title="按文件类型分类过滤">
+            <option value="all">全部类型</option>
+            <option value="doc">📄 文档/笔记 (PDF/Office/MD/TXT)</option>
+            <option value="code">💻 代码与配置 (JSON/IPYNB/PY/JS/INI/SSH)</option>
+            <option value="image">🖼 图片设计 (PNG/JPG/WEBP/SVG/PSD)</option>
+            <option value="archive">📦 压缩归档 (ZIP/7Z/RAR/TAR)</option>
+            <option value="db">🗄 数据库 (SQLite/Anki/DB)</option>
+            <option value="media">🎬 音视频 (MP4/WAV/MP3)</option>
+            <option value="pe">⚙️ 可执行体 (EXE/DLL/SYS)</option>
+          </select>
+
+          <input type="text" id="extInput" class="ext-input mono" placeholder="扩展名" title="精确扩展名过滤（如 png 或 sqlite）" />
+
+          <div class="grade-checks" title="可信度等级过滤">
+            <label class="gchk g-a"><input type="checkbox" value="A" checked /> A级</label>
+            <label class="gchk g-d"><input type="checkbox" value="D" checked /> D级(删)</label>
+            <label class="gchk g-b"><input type="checkbox" value="B" checked /> B级</label>
+            <label class="gchk g-c"><input type="checkbox" value="C" /> C级(新系统)</label>
+          </div>
+
+          <select id="sortSelect" title="排序方式">
+            <option value="ctimeDesc">创建时间 ↓</option>
+            <option value="ctimeAsc">创建时间 ↑</option>
+            <option value="sizeDesc">真实大小 ↓</option>
+            <option value="sizeAsc">真实大小 ↑</option>
+            <option value="nameAsc">文件名 A→Z</option>
+          </select>
+        </div>
+
+        <div class="selection-bar">
+          <div class="sel-left">
+            <span id="currentScopeLabel" class="scope-tag">🌟 全部索引文件</span>
+            <span id="queryResultStats" class="muted mono">0 项</span>
+          </div>
+          <div class="sel-actions">
+            <button id="selectAllFilteredBtn" class="btn btn-ghost btn-xs">☑ 勾选当前筛选全部</button>
+            <button id="clearSelectionBtn" class="btn btn-ghost btn-xs">清空已选 (<span id="selectedCountBadge">0</span>)</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th class="col-chk"><input type="checkbox" id="pageMasterChk" title="全选/取消本页" /></th>
+                <th class="col-grade">等级</th>
+                <th class="col-name">文件名与属性</th>
+                <th class="col-path">还原路径</th>
+                <th class="col-size">真实大小</th>
+                <th class="col-time">创建时间 (ctime)</th>
+                <th class="col-rec">#MFT</th>
+              </tr>
+            </thead>
+            <tbody id="fileTableBody">
+              <tr><td colspan="7" class="table-empty">尚未加载卷索引 — 请在顶部选择源卷并点击「⚡ 扫描 $MFT」</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar">
+          <button id="prevPageBtn" class="btn btn-ghost btn-xs" disabled>← 上一页</button>
+          <span id="pageInfoText" class="mono muted">第 1 / 1 页</span>
+          <button id="nextPageBtn" class="btn btn-ghost btn-xs" disabled>下一页 →</button>
+        </div>
+      </div>
+
+      <!-- USN Timeline View -->
+      <div id="centerUsnView" class="center-view hidden">
+        <div class="filter-bar">
+          <div class="search-box">
+            <input type="text" id="usnSearchInput" placeholder="在 USN 删除/重命名事件中过滤路径或文件名..." />
+          </div>
+          <span id="usnSummaryText" class="muted mono">未读取</span>
+        </div>
+        <div class="table-wrap">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th style="width:165px">事件时间</th>
+                <th style="width:130px">变更动作</th>
+                <th style="width:220px">文件名</th>
+                <th>当时完整路径</th>
+                <th style="width:120px">当前 MFT 槽位状态</th>
+                <th style="width:90px">#MFT</th>
+              </tr>
+            </thead>
+            <tbody id="usnTableBody">
+              <tr><td colspan="6" class="table-empty">点击左侧「🕒 读取最近删除时间线」加载 $UsnJrnl:$J</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Carve Results View -->
+      <div id="centerCarveView" class="center-view hidden">
+        <div class="filter-bar">
+          <span id="carveSummaryText" class="muted mono">空闲簇裸签名雕刻就绪（输出目录使用底部目标路径）</span>
+        </div>
+        <div class="table-wrap">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th style="width:90px">类型</th>
+                <th style="width:130px">起始物理簇 (LCN)</th>
+                <th style="width:130px">雕刻精确大小</th>
+                <th>落盘相对路径</th>
+              </tr>
+            </thead>
+            <tbody id="carveTableBody">
+              <tr><td colspan="4" class="table-empty">配置左侧参数后点击「🔍 开始空闲簇雕刻」</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Forensic File Preview & Inspector -->
+    <aside class="pane pane-right">
+      <div class="inspector-header">
+        <div>
+          <div id="inspTitle" class="insp-title">零落盘内存预览检视器</div>
+          <div id="inspSub" class="insp-sub muted">点击任意文件即时校验结构并预览内容</div>
+        </div>
+        <button id="recoverSingleBtn" class="btn btn-primary btn-xs hidden">⬇ 单独恢复</button>
+      </div>
+
+      <div class="insp-tabs">
+        <button class="insp-tab active" data-itab="content">👁 内容预览</button>
+        <button class="insp-tab" data-itab="hex">🔢 十六进制 (Hex)</button>
+        <button class="insp-tab" data-itab="meta">🧬 簇映射与校验</button>
+      </div>
+
+      <div id="inspVerdictBar" class="verdict-bar hidden"></div>
+
+      <div id="inspContentPane" class="insp-body">
+        <div class="empty-hint">未选择文件。所有预览均在内存中只读完成，绝不向任何磁盘写入临时文件。</div>
+      </div>
+
+      <div id="inspHexPane" class="insp-body hidden">
+        <pre id="hexViewerPre" class="hex-pre mono"></pre>
+      </div>
+
+      <div id="inspMetaPane" class="insp-body hidden">
+        <div id="metaKeyValList" class="kv-list"></div>
+        <div class="section-caption mt-12">物理簇运行列表 (Runlist LCN)</div>
+        <div id="runlistTableWrap"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Bottom Persistent Safe Extraction Dock -->
+  <footer class="bottom-dock">
+    <div class="dock-target">
+      <span class="dock-label">输出目录 (非源盘)</span>
+      <input type="text" id="outDirInput" class="dock-input mono" value="" placeholder="自动选择非源盘安全目录..." />
+      <button id="pickFolderBtn" class="btn btn-ghost btn-sm" title="调用 Windows 原生目录选择器">📂 浏览...</button>
+      <button id="openExplorerBtn" class="btn btn-ghost btn-sm" title="在 Windows 资源管理器中打开该目录">↗ 打开</button>
+      <span id="safetyFenceBadge" class="fence-badge fence-ok">🛡 跨盘写入安全栅栏通过</span>
+    </div>
+
+    <div class="dock-actions">
+      <button id="extractSelectedBtn" class="btn btn-accent" disabled>
+        🚀 恢复已勾选 (<span id="dockSelCount">0</span>)
+      </button>
+      <button id="extractFilteredBtn" class="btn btn-primary" disabled>
+        📦 按当前筛选批量恢复
+      </button>
+    </div>
+  </footer>
+
+  <!-- Modal Dialog for Reports & $I30 Audits -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">执行报告</h3>
+        <button id="modalCloseBtn" class="btn btn-ghost btn-xs">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <button id="modalOpenDirBtn" class="btn btn-primary hidden">↗ 在资源管理器中查看成果</button>
+        <button id="modalOkBtn" class="btn btn-ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

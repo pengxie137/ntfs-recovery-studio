@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.studio-webview-profile/
+.node-runtime.path
+.tmp*/
+.bench_out/
+*.ntfspart
+*.newtmp
+*.log
+.DS_Store
+Thumbs.db

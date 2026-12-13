@@ -1,0 +1,39 @@
+{
+  "name": "ntfs-recovery-studio",
+  "version": "3.0.0",
+  "description": "Zero-dependency read-only Windows NTFS forensics & data recovery desktop workbench and CLI engine (MFT chunked scanner, USA multi-sector fixup, $Recycle.Bin original path pairer, $UsnJrnl:$J timeline, $I30 slack carver, $Bitmap free-space carver, and zero-write live previewer).",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "author": "pengxie137",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pengxie137/ntfs-recovery-studio.git"
+  },
+  "keywords": [
+    "ntfs",
+    "data-recovery",
+    "forensics",
+    "mft",
+    "usn-journal",
+    "file-carving",
+    "windows"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "ntfs-recover": "./src/cli.mjs",
+    "ntfs-studio": "./src/server.mjs"
+  },
+  "scripts": {
+    "start": "node ./src/server.mjs --app-window",
+    "web": "node ./src/server.mjs --port 17890 --open",
+    "cli": "node ./src/cli.mjs",
+    "build:launcher": "node ./launcher/build-launcher.mjs",
+    "install:desktop": "node ./launcher/build-launcher.mjs --install-local",
+    "publish:github": "node ./scripts/publish-github.mjs",
+    "audit:privacy": "node ./scripts/privacy-audit.mjs",
+    "test": "node --test ./test/engine.test.mjs"
+  }
+}
