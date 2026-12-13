@@ -27,6 +27,8 @@ export function extractDriveLetter(p) {
   const s = String(p || '').trim();
   const mRaw = /^\\\\\.\\([A-Za-z]):/.exec(s);
   if (mRaw) return mRaw[1].toUpperCase();
+  const mDirect = /^([A-Za-z]):/.exec(s);
+  if (mDirect) return mDirect[1].toUpperCase();
   const resolved = path.resolve(s);
   const mPath = /^([A-Za-z]):/.exec(resolved);
   return mPath ? mPath[1].toUpperCase() : null;
