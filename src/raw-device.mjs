@@ -54,7 +54,7 @@ export function extractLiveVolumeLetter(sourceVolume) {
 export function assertSafeOutputTarget(sourceVolume, outDir, requiredBytes = 0) {
   const srcDrive = extractLiveVolumeLetter(sourceVolume);
   const resolvedOut = path.resolve(outDir);
-  const dstDrive = extractDriveLetter(resolvedOut);
+  const dstDrive = extractDriveLetter(outDir) || extractDriveLetter(resolvedOut);
 
   if (srcDrive && dstDrive && srcDrive === dstDrive) {
     throw new Error(
